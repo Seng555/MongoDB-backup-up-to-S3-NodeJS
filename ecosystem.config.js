@@ -1,9 +1,3 @@
-// ecosystem.config.mjs
 export default {
-  apps: [
-    {
-      name: 'backUp',
-      script: 'app.js'
-    },
-  ],
+  apps: [{ name: 'mongo-backup', script: 'src/index.js' }],
 };

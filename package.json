@@ -1,9 +1,19 @@
 {
+  "name": "mongo-backup-to-s3",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Dumps a MongoDB database, zips it, uploads it to S3 and keeps only recent copies.",
   "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test"
+  },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.379.1",
-    "archiver": "^5.3.1",
-    "dotenv": "^16.3.1",
-    "mongodb": "^5.7.0"
+    "@aws-sdk/client-s3": "^3.600.0",
+    "archiver": "^7.0.1",
+    "dotenv": "^16.4.5"
   }
 }
