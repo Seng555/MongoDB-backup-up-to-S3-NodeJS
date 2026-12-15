@@ -29,3 +29,8 @@ test('rejects numbers that would break the schedule', () => {
   assert.throws(() => loadConfig({ ...complete, RETENTION_DAYS: '0' }), /RETENTION_DAYS/);
   assert.throws(() => loadConfig({ ...complete, INTERVAL_HOURS: 'often' }), /INTERVAL_HOURS/);
 });
+
+test('rejects blank prefixes and overflowing timers', () => {
+  assert.throws(() => loadConfig({ ...complete, S3_PREFIX: '  ' }), /S3_PREFIX/);
+  assert.throws(() => loadConfig({ ...complete, INTERVAL_HOURS: '1000' }), /INTERVAL_HOURS/);
+});

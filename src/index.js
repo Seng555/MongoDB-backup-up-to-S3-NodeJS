@@ -21,7 +21,7 @@ async function tick() {
     const { key, bytes } = await backup.runOnce();
     console.log(`uploaded ${key} (${(bytes / 1024 / 1024).toFixed(1)} MB)`);
 
-    const retention = await applyRetention({ storage, days: config.retentionDays });
+    const retention = await applyRetention({ storage, days: config.retentionDays, protectedKey: key });
     console.log(`retention: checked ${retention.checked}, deleted ${retention.deleted.length}`);
   } catch (error) {
     console.error(`backup failed: ${error.message}`);
@@ -31,15 +31,17 @@ async function tick() {
   }
 }
 
-await tick();
-
-const timer = setInterval(tick, config.intervalMs);
+let timer;
+let stopping = false;
 
 function shutdown(signal) {
   console.log(`${signal} received, stopping scheduler`);
+  stopping = true;
   clearInterval(timer);
-  process.exit(0);
 }
 
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
+
+await tick();
+if (!stopping) timer = setInterval(tick, config.intervalMs);

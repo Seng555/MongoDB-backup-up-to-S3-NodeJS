@@ -8,9 +8,9 @@ export function selectExpired(entries, { days, now = new Date() }) {
   });
 }
 
-export async function applyRetention({ storage, days, now = new Date(), log = console }) {
+export async function applyRetention({ storage, days, protectedKey, now = new Date(), log = console }) {
   const entries = await storage.list();
-  const expired = selectExpired(entries, { days, now });
+  const expired = selectExpired(entries, { days, now }).filter((entry) => entry.key !== protectedKey);
 
   for (const entry of expired) {
     await storage.remove(entry.key);

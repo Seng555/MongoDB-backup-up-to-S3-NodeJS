@@ -1,71 +1,55 @@
-# MongoDB backup to S3
+# MongoDB backups to S3
 
-A scheduled job that dumps a MongoDB database with `mongodump`, zips the output, uploads it
-to an S3 bucket and removes copies older than the retention window.
+This job runs `mongodump`, streams a ZIP archive to S3 and removes old
+backups after a successful upload. Each run owns a temporary directory.
+A failed run cleans up that directory and leaves earlier backups alone.
 
-I wrote this because the server it runs on has a small disk. The dump has to be compressed,
-pushed out and deleted in the same run, otherwise the next run fills the volume.
+## Try the pipeline locally
 
-## What a run does
+Use Node.js 22 or 24.
 
-```
-mongodump --uri=<MONGO_URI> --out=dump
-zip dump -> <timestamp>.zip
-upload <timestamp>.zip to s3://<bucket>/<prefix>
-delete the dump directory and the zip
-delete every object under the prefix older than RETENTION_DAYS
-```
-
-The timestamp is an ISO instant with colons replaced, so the object keys sort
-chronologically: `2026-12-06T09-30-00Z.zip`.
-
-## Setup
-
-Node 20.11 or newer, plus `mongodump` on the PATH (the MongoDB tools package, not the driver).
-
-```bash
-npm install
-cp .env.example .env
-npm start
-```
-
-Required values are `MONGO_URI`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` and
-`S3_BUCKET`. Optional ones are `S3_PREFIX` (default `backups/`), `BACKUP_WORK_DIR` (default
-`dump`), `RETENTION_DAYS` (default 10) and `INTERVAL_HOURS` (default 6).
-
-The process runs once at start and then on the interval. `ecosystem.config.js` is there for
-pm2 if the box already uses it.
-
-## Layout
-
-```
-src/config.js     env validation, one error listing every missing key
-src/backup.js     dump, zip and upload a single run; the shell and zip steps are injectable
-src/storage.js    S3 upload, paginated listing and delete
-src/retention.js  decides which object keys are past the window
-src/index.js      scheduler with an overlap guard and graceful shutdown
-test/             naming, run order, failure handling, retention and config
-```
-
-## Tests
-
-```bash
+```sh
+npm ci
 npm test
 ```
 
-`mongodump`, the zip step and S3 are replaced with fakes, so the suite runs without a
-database, a bucket or a network. It checks that a failed dump never reaches the upload, that
-the cleanup happens after the upload, that an empty bucket is not an error, and that only
-objects past the window are deleted.
+The [pipeline tests](test/pipeline.test.js) write temporary BSON fixtures,
+create ZIP files and use a stand-in for the S3 client. They run without
+MongoDB, AWS credentials or a local `mongodump` installation.
 
-## Decisions and limits
+## What can fail
 
-- The scheduler skips a tick when the previous run is still going. A dump that takes longer
-  than the interval would otherwise stack up and run out of disk.
-- Uploads use a stream rather than reading the whole archive into memory. The original read
-  the file in one call, which gets expensive as the database grows.
-- Deletes are sequential on purpose. A burst of `DeleteObject` calls on a bucket with many
-  old copies is easy to rate limit.
-- Only `mongodump` failures and upload failures are reported. There is no retry: the next
-  tick is the retry, and a failed run leaves the previous copy in place.
-- Restoring is out of scope. Use `aws s3 cp` to pull a zip, then `unzip` and `mongorestore`.
+| Situation | Behavior |
+| --- | --- |
+| The last run is still active | The scheduler skips the tick. |
+| The dump fails or contains no BSON files | The job stops before upload or retention. A zero-byte collection file is valid. |
+| Two runs choose the same timestamp | The S3 write uses `If-None-Match: *` to prevent replacement. |
+| Upload fails | The job cleans up the temporary files and skips retention. |
+| The local clock is ahead of S3 | The retention pass excludes the key uploaded by this run. |
+
+[Backup creation](src/backup.js) keeps relative paths such as `shop/items.bson`
+and `shop/items.metadata.json`. The [S3 adapter](src/storage.js) follows
+pagination and only returns timestamped ZIPs directly under the configured
+prefix. [Retention](src/retention.js) checks the S3 modification time and
+deletes eligible objects sequentially.
+
+## Run against a database
+
+Install the MongoDB Database Tools and make `mongodump` available on PATH.
+Copy `.env.example` to `.env`. Set `MONGO_URI`, `S3_REGION`, `S3_ACCESS_KEY_ID`,
+`S3_SECRET_ACCESS_KEY` and `S3_BUCKET`.
+
+| Setting | Default |
+| --- | --- |
+| `S3_PREFIX` | `backups/` |
+| `BACKUP_WORK_DIR` | `dump` |
+| `RETENTION_DAYS` | 10 |
+| `INTERVAL_HOURS` | 6 |
+
+Use a separate prefix for each job. **`npm start` runs immediately and can
+delete expired backups.** Test with a disposable bucket first. The overlap
+guard applies to one process. The scheduler starts a new run at each interval.
+
+A successful upload only confirms that S3 accepted the archive. Verify recovery
+separately by extracting a copy, restoring it to an isolated MongoDB instance
+with `mongorestore` and checking collection counts and indexes.
